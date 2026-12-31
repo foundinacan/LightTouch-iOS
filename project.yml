@@ -1,0 +1,41 @@
+name: LightTouch-iOS
+options:
+  bundleIdPrefix: com.lighttouch
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+
+targets:
+  LightTouchiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LightTouchiOS
+      - path: Bridge
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lighttouch.ios
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: entitlements.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge/LightTouch-Bridging-Header.h
+        SWIFT_VERSION: "5.9"
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        ENABLE_BITCODE: NO
+  LightTouchiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: LightTouchiOSTests
+    dependencies:
+      - target: LightTouchiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lighttouch.ios.tests
+        SWIFT_VERSION: "5.9"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
