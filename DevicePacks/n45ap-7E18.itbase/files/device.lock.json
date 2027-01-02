@@ -1,0 +1,409 @@
+{
+  "board" : "n45ap",
+  "build" : "7E18",
+  "derived" : {
+    "appsync" : [
+      "stock libmis retained; installation-service interposition",
+      "installation service (com.apple.installd.plist) DYLD_INSERT_LIBRARIES += /usr/lib/libappsync.dylib"
+    ],
+    "boot_args" : "debug=0x8 kextlog=0xfff cpus=1 rd=disk0s1 serial=1 io=0xffff8fff",
+    "gid_blobs" : [
+      "applelogo.s5l8900x.img3",
+      "batterycharging0.s5l8900x.img3",
+      "batterycharging1.s5l8900x.img3",
+      "batteryfull.s5l8900x.img3",
+      "batterylow0.s5l8900x.img3",
+      "batterylow1.s5l8900x.img3",
+      "DeviceTree.n45ap.img3",
+      "glyphcharging.s5l8900x.img3",
+      "glyphplugin.s5l8900x.img3",
+      "iBoot.n45ap.RELEASE.img3",
+      "needservice.s5l8900x.img3",
+      "recoverymode.s5l8900x.img3",
+      "018-6488-015.dmg",
+      "018-6494-014.dmg",
+      "kernelcache.release.s5l8900x"
+    ],
+    "gles" : "GL front end OpenGLES as OpenGLES; CoreAnimation composites through it (CA_ENABLE_OGL=1)",
+    "gles_engine" : "OpenGLES",
+    "gles_shim" : true,
+    "guest_tools" : "installed",
+    "iboot" : "iBoot-636.66.33",
+    "idle_sleep" : "SBDisableIdleSleep (no deep sleep)",
+    "kernel" : "Darwin Kernel Version 10.0.0d3: Fri Dec 18 01:26:55 PST 2009; root:xnu-1357.5.30~6/RELEASE_ARM_S5L8900X",
+    "kernelcache_member" : "kernelcache.release.s5l8900x",
+    "kernelcache_path" : "System/Library/Caches/com.apple.kernelcaches/kernelcache.s5l8900x",
+    "language" : "en, region en_US, keyboards [\"en_US\", \"emoji\"]",
+    "nor_images" : [
+      "illb",
+      "ibot",
+      "dtre",
+      "logo",
+      "nsrv",
+      "bat0",
+      "bat1",
+      "recm",
+      "glyC",
+      "glyP"
+    ],
+    "prefs" : "it_prefs (guest package): SBDidShowReorderText, then Brightness and Auto-Lock once, at first boot",
+    "web_proxy" : "PAC /usr/share/ltm/proxy.pac on the en0 Wi-Fi service"
+  },
+  "entry" : {
+    "content" : {
+      "board" : "n45ap",
+      "build" : "7E18",
+      "emulator" : {
+        "min_protocol" : 1
+      },
+      "estimates" : {
+        "peak_bytes" : 2147483648,
+        "prepared_bytes" : 536870912,
+        "seconds" : 90
+      },
+      "id" : "n45ap-7E18",
+      "keys" : {
+        "AppleLogo" : {
+          "file" : "applelogo.s5l8900x.img3",
+          "iv" : "29900b1381b112bc6ca157b8d5e533fb",
+          "key" : "f991b79dc86f1ed7d997785b4e93c0b9"
+        },
+        "BatteryCharging0" : {
+          "file" : "batterycharging0.s5l8900x.img3",
+          "iv" : "4a7131c4e4ab53c54c9cd67000022c0c",
+          "key" : "5c5e265adf97ff887f83c1964cd26fbc"
+        },
+        "BatteryCharging1" : {
+          "file" : "batterycharging1.s5l8900x.img3",
+          "iv" : "d95821f8d527c863bc83384b2a49d70f",
+          "key" : "3e94246a2893d04223b960ec163a0d1f"
+        },
+        "BatteryFull" : {
+          "file" : "batteryfull.s5l8900x.img3",
+          "iv" : "b510390a90fe02ba01fc72e25bc4bed0",
+          "key" : "92669d64fb9ea886317d8c38b3cf88cd"
+        },
+        "BatteryLow0" : {
+          "file" : "batterylow0.s5l8900x.img3",
+          "iv" : "18c4cc5b9881a7f46fb6816b6bf98621",
+          "key" : "7a2f4af7bfad3190a119533432e4ea79"
+        },
+        "BatteryLow1" : {
+          "file" : "batterylow1.s5l8900x.img3",
+          "iv" : "43046878e50b200c94208e71d54d7d46",
+          "key" : "3b2abd9b9b4cc7ed6e9981ba208f129c"
+        },
+        "DeviceTree" : {
+          "file" : "DeviceTree.n45ap.img3",
+          "iv" : "97c9d0d3bc305f85d44964cffccd41f3",
+          "key" : "1e15fe11d1c45b7632345aa6e2525e06"
+        },
+        "GlyphCharging" : {
+          "file" : "glyphcharging.s5l8900x.img3",
+          "iv" : "f063514314d014e962d072d144869448",
+          "key" : "4efaa97201e0be8eebc633be2bd8e80e"
+        },
+        "GlyphPlugin" : {
+          "file" : "glyphplugin.s5l8900x.img3",
+          "iv" : "e2cbdecb935e44022411251450e09e25",
+          "key" : "51e76b6183f5de42988cd3f983714c11"
+        },
+        "iBoot" : {
+          "file" : "iBoot.n45ap.RELEASE.img3",
+          "iv" : "9a1e756768c29932460b2996315de82b",
+          "key" : "6f0728e07f3591394a51c780476b52f5"
+        },
+        "kernelcache" : {
+          "file" : "kernelcache.release.s5l8900x",
+          "iv" : "31e711201cf4dcf47be5be2a5b1b87a1",
+          "key" : "d0dfac22c03212f8a75fc9c69fe548b6"
+        },
+        "NeedService" : {
+          "file" : "needservice.s5l8900x.img3",
+          "iv" : "e16e51ec62db28fb3d84a9ee0f8ef502",
+          "key" : "de308342ba029c5c569f3a96f2723f3b"
+        },
+        "RecoveryMode" : {
+          "file" : "recoverymode.s5l8900x.img3",
+          "iv" : "1df103ab51af7ad9f8488d9e3b9edf11",
+          "key" : "72e3360fae2d22252f497bd08d060d83"
+        },
+        "RestoreRamDisk" : {
+          "file" : "018-6494-014.dmg",
+          "iv" : "25e713dd5663badebe046d0ffa164fee",
+          "key" : "7029389c2dadaaa1d1e51bf579493824"
+        },
+        "rootfs" : {
+          "file" : "018-6539-012.dmg",
+          "key" : "467e695041d01e3f58886314bfe70c9b89a7f0c09d6622931f57d1cfa1f7abd9c307563a"
+        },
+        "UpdateRamDisk" : {
+          "file" : "018-6488-015.dmg",
+          "iv" : "28f586f972f37ada68ccb1db9c0809d7",
+          "key" : "05ad3977f313f7efaf9263bb33915af0"
+        }
+      },
+      "media" : [
+        "Music",
+        "Photos",
+        "Videos"
+      ],
+      "product_type" : "iPod1,1",
+      "recipe" : {
+        "data_size" : "none",
+        "name" : "n45",
+        "options" : {
+          "appsync" : true,
+          "gles_shim" : true,
+          "web_proxy" : true
+        },
+        "storage" : "8g",
+        "system_mib" : 7168,
+        "version" : 3
+      },
+      "released" : "2010-02-02",
+      "source" : {
+        "bytes" : 235678189,
+        "kind" : "ipsw",
+        "mirrors" : [
+          {
+            "bytes" : 235678189,
+            "sha1" : "5f897990f19d2f093b35e0813d7d77806404fb1f",
+            "url" : "https://invoxiplaygames.uk/ipsw/iPod1,1_3.1.3_7E18_Restore.ipsw"
+          }
+        ],
+        "sha1" : "5f897990f19d2f093b35e0813d7d77806404fb1f",
+        "url" : "https://archive.org/download/iOS_Firmware_Exhibit_Collection/iPod1,1_3.1.3_7E18_Restore.ipsw"
+      },
+      "status" : "available",
+      "status_note" : "Apple never hosted this paid update; the download is a third-party mirror.",
+      "version" : "3.1.3"
+    },
+    "id" : "n45ap-7E18",
+    "sha256" : "4b664670b3410f8d9f4e40dc3f27866ed2cbbb35ff1376cf56d31fd618059276"
+  },
+  "fit" : [
+    {
+      "fits" : true,
+      "piece" : "guest tools (it_agent, it_typein.dylib, sblaunch, sbdlicon)",
+      "proof" : "each loads (it_agent: armv6 slice; no dyld-required load commands; 1 linked images present; 70 imports resolved)"
+    },
+    {
+      "fits" : true,
+      "piece" : "libappsync.dylib (in installd)",
+      "proof" : "hooks MISValidateSignatureAndCopyInfo by installd, SecCertificateCreateWithData by installd, SecCertificateCopySubjectSummary by installd, kMISValidationInfoSignerCertificate by installd, kMISValidationInfoValidatedByProfile by installd; gate names installd; armv6 slice in installd; no dyld-required load commands; 1 linked images present; 41 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "it_prefs SBDidShowReorderText",
+      "proof" : "SpringBoard names SBDidShowReorderText"
+    },
+    {
+      "fits" : true,
+      "piece" : "OpenGLES front end (contrib/gles-public)",
+      "proof" : "exports all 309 of the stock OpenGLES's names; native window: version + 5 callbacks; surfaces through IOSurface; swapNotification signals through IOMobileFramebufferSwapSignal; ES 1.1 only (no GLEngine.bundle); armv6 slice; no dyld-required load commands; 4 linked images present; 36 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "SpringBoard environment (CA_ENABLE_OGL/LK_ENABLE_OGL, CA_AUTO_ENABLE_OGL/LK_AUTO_ENABLE_OGL)",
+      "proof" : "read: CA_ENABLE_OGL by the shared cache; CA_AUTO_ENABLE_OGL by the shared cache"
+    },
+    {
+      "fits" : true,
+      "piece" : "web proxy PAC (ProxyAutoConfigEnable, ProxyAutoConfigURLString, ExceptionsList, FTPPassive)",
+      "proof" : "read: ProxyAutoConfigEnable by the shared cache; ProxyAutoConfigURLString by the shared cache; ExceptionsList by the shared cache; FTPPassive by the shared cache"
+    },
+    {
+      "fits" : true,
+      "piece" : "it_boot (guest-package loader)",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 44 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/it_agent",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 70 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/it_prefs",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 19 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/ithalt",
+      "proof" : "armv6 slice; load commands 0x80000022 as launchd; 1 linked images present; 3 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/itmedia",
+      "proof" : "armv6 slice; load commands 0x80000022 as launchd; 1 linked images present; 32 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/itorient",
+      "proof" : "armv6 slice; load commands 0x80000022 as launchd; 1 linked images present; 5 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/itphoto",
+      "proof" : "armv6 slice; load commands 0x80000022 as launchd; 1 linked images present; 34 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/itproxy",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 6 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/itstatus",
+      "proof" : "armv6 slice; load commands 0x80000022 as launchd; 1 linked images present; 4 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/ittrust",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 10 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/sbdlicon",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 5 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/bin/sblaunch",
+      "proof" : "armv6 slice; no dyld-required load commands; 1 linked images present; 10 imports resolved"
+    },
+    {
+      "fits" : true,
+      "piece" : "n72-ios3/hooks/it_typein.dylib",
+      "proof" : "armv6 slice in SpringBoard; no dyld-required load commands; 1 linked images present; 15 imports resolved"
+    }
+  ],
+  "format" : 1,
+  "guest_package" : {
+    "family" : "n72-ios3",
+    "gles" : true,
+    "hooks" : [
+      "/System/Library/Frameworks/OpenGLES.framework/OpenGLES",
+      "/usr/lib/it_typein.dylib",
+      "/usr/lib/libappsync.dylib"
+    ],
+    "itpack" : {
+      "path" : "armv6.itpack",
+      "sha256" : "2ed7e487f2cd840c6158659e3a173387da19c8db43d628e4e9b78179c9dc6448"
+    },
+    "jobs" : [
+      "com.qemu.it-agent.plist",
+      "com.qemu.it-prefs.plist"
+    ],
+    "seed" : 52,
+    "version" : "1.1.50"
+  },
+  "identity" : {
+    "seed" : "ipod1g-7E18-default",
+    "sha256" : "cda4606b93d62ac7d58c5b27c6bd3e5b8958a1bdae32ef494cf758fa1bb32432",
+    "udid" : "fb9d5595ab027df627b219f45f7fb5f8dd148fe9"
+  },
+  "inputs" : {
+    "activation" : {
+      "input_sha256" : "8c0688628bc73cc9fa08986779cdf7107cfe011d0a15c21b2a9fcabc3e18f0be",
+      "output_sha256" : "a5ce3ff74faee8989840f9e1b8e417faac4d8ef5ea7879bb6b8f1389200b8004",
+      "patch" : {
+        "isa" : "arm",
+        "offset" : 34372,
+        "original" : "2b00000a",
+        "replacement" : "0000a0e1",
+        "strategy" : "development-activation-shortcut"
+      }
+    },
+    "all_flash" : "Firmware/all_flash/all_flash.n45ap.production/",
+    "decrypted" : "a58dff080748372037cc9e21ce165d6f49554c6fa5e6811d84612ce102bb5c95",
+    "guest_tools" : "guest-tools",
+    "iboot" : "Firmware/all_flash/all_flash.n45ap.production/iBoot.n45ap.RELEASE.img3",
+    "identity" : "identity.json",
+    "ipsw" : {
+      "path" : "iPod1,1_3.1.3_7E18_Restore.ipsw",
+      "sha1" : "5f897990f19d2f093b35e0813d7d77806404fb1f"
+    },
+    "kernelcache" : "kernelcache.release.s5l8900x",
+    "keyboards" : null,
+    "language" : null,
+    "lockdown" : null,
+    "rootfs" : "rootfs.dmg",
+    "sibling" : null
+  },
+  "machine" : {
+    "boot-args" : "serial=3 debug=0x8 amfi_allow_any_signature=1 cs_enforcement_disable=1",
+    "wifi-mac" : "02:97:23:c7:3d:60"
+  },
+  "outputs" : {
+    "gid_blobs" : {
+      "path" : "gid-blobs.bin",
+      "sha256" : "8957a9e10c6542e47bfc397def6c5085adeb35728143e1bccd36eeadd7d226f8"
+    },
+    "iboot" : {
+      "path" : "iBoot.bin",
+      "sha256" : "58dd5db14da500b0ad988b64f7aa132150f0b217cc6cc402717347854e95cf2b"
+    },
+    "nand" : {
+      "built_listing_sha256" : "a70c6aa75642f5245ddcfec1fc125656739c98f17866eef379ff4b4473addadf",
+      "listing_sha256" : "a70c6aa75642f5245ddcfec1fc125656739c98f17866eef379ff4b4473addadf",
+      "pages" : 9,
+      "path" : "nand"
+    },
+    "nor" : {
+      "path" : "nor.bin",
+      "sha256" : "2bf914777aa48ba4e738c3cda9cc973cce0d8a677f6b16b6189632a4a9e8a024"
+    }
+  },
+  "preparation" : 27,
+  "product_type" : "iPod1,1",
+  "product_version" : "3.1.3",
+  "storage" : "8g",
+  "tool" : {
+    "built" : {
+      "guest tools" : {
+        "appsync-launch" : "2010507fe672e9fa254ff3e991d4ece795d79a292f33ffb84a9596ec75e7bc57",
+        "armv6.itpack" : "2ed7e487f2cd840c6158659e3a173387da19c8db43d628e4e9b78179c9dc6448",
+        "armv7.itpack" : "e8a005cfb6b99e3f728e015c9900d47b5712392aa1109dba25d0df574d8bd962",
+        "com.qemu.it-agent.plist" : "e32f3704bf6c29bcd72b062ddce1ab571e6b4c18860cb223480c69bb7ae6bb74",
+        "com.qemu.it-gltest.plist" : "cb8689caa7c90fb293980671c3d57966159913483e3d3a9229cf8d140fa46052",
+        "com.qemu.it-pbd.plist" : "3efd0edd74e568dea50a2d8c5a7cde3b1fdb421bba0c47b9b43ffa43591c0326",
+        "com.qemu.it-prefs.plist" : "b536260bbf706a5868cd057e2b538d59f50dee56ed91f88985b258531347cde8",
+        "com.qemu.it-seal.plist" : "0b66cb80ac419cc557709855f14e8395a381610e7c11037c940a479b33bb66ca",
+        "gles-names.h" : "3465ecd66eb2f1a252cc5eb632ce211062757f3618cf1577e291276df0649054",
+        "httpget-armv7" : "af1fcbbce4ab82be1a14c78d4a66a5a578174b1f66496409bcd5d396ff5f94df",
+        "it_agent" : "25d0cbe28b2ac9104beb769c36827c0a27609b53c3d1575d7188ba0320609f99",
+        "it_gltest" : "d3107d07d87fe0e8a52a7b6c015ff43f10ec1d2723bc400d11b0c55de86a9348",
+        "it_initialize" : "9bd39d02aed349161de195aba983cae94760b6e0902230b574e6c5c2d149f508",
+        "it_keybag" : "0f26e5e228b3106595ba9f76f8b00c47eba5702ce7a732c417210ed6eddf5d55",
+        "it_keybag-armv6" : "35f03ea0fbc2caf69e0ae10c92058df5baa48f7013ee1ab699f4eee53fe378c8",
+        "it_mobilegestalt" : "3065c28af9c84a7af19120ffcc3a6f8fcd72815f74d949d421c7f2169117517b",
+        "it_msmquiet-legacy.dylib" : "4ba70d7efa6347a26bf30dad68e945ad7f609b56c14c526b0e610a608f319980",
+        "it_msmquiet.dylib" : "d667146cbbc634c1a96c4a3213744a3b8f79cfbb51f7d414422fee7f1fee47c7",
+        "it_pbd" : "61243b1ac36674a9b38da28d069922597d6c243ff3c3e390233582f833b64d31",
+        "it_pbd-legacy" : "d3159c86c1ef751bc0ef4a485379733687fdb2ae997e7d3157a9d01d53a13e54",
+        "it_prefs" : "b80c1ebf3861c7f4f4ce9b0306e40c92b0671b19de3cc3c3d611227cdfef4076",
+        "it_prefs-legacy" : "520b268cc44186bd6ad5e330a0d415b9e47f3814196149ee28c5f0bb03f0d650",
+        "it_seal" : "23011e555d41a935caca64ee9added7db2b6c4d966a052eb7e23a21f6abcd340",
+        "it_seal-legacy" : "c573f7f46a0bdafc8b4c36304c4f66e33f66d841f3dcd4beab45accdccbf18bf",
+        "it_typein-armv7-legacy.dylib" : "9e5ad29476b443bc684f5f711496c57b92d024c142e8dbb9ff8ab629a7098b43",
+        "it_typein-armv7.dylib" : "07ace90a1f2af03dc32fa1dad936be73e62adb1c67737da23e136c6f3d5ff7b1",
+        "it_typein.dylib" : "edcc0a1c4ea74da10babafa4703bd58e2ad0dc3162e34e64ff723c1f5f85743b",
+        "itproxy-armv7" : "b112442c3a343272b89b2872ae62091435a11ad368e7152c7a7db9776b5be7e7",
+        "ittrust-armv7" : "81134f511b3a66dfbafca41ead53c894bd723beeef3db1adda6fbe42f15c4e35",
+        "launchd-cache-template" : "bd8c894d85065cec75ba319633e5addedb9df87791fb102c0916975d81d55eca",
+        "libappsync-legacy.dylib" : "e4c33694249cf9df79b0e4562526002c34946cbbc5783a47a1f2b8c0fb6fe714",
+        "libappsync.dylib" : "ee8ba7d40325b05b58d1d495bd4d9ca6a0cd67aec94c2d16b34d25396256c46a",
+        "OpenGLES" : "c4384c77c25876d65395b40f3049ef162c7a9af6adbfeb4ea0e863651c784577",
+        "OpenGLES-1x" : "e4b645a96362a49f480b6955250d3985120d2ed11fc2712e733b509bf742cb19",
+        "opengles-1x.exports" : "5a5b0498daced931bf8dcf87e0f1c0739a7d4c52a38acfee50fe7f5cee6dc27a",
+        "sbdlicon" : "dfee2bf9414c91ee7429878b46b2ff9d72a1dd574968e8b427569c98d61fc8f7",
+        "sblaunch" : "faa9fd2868eaa169b05f790e286e0e2a8eb002e650c1a7760e5a496b27c7588b"
+      }
+    },
+    "helper" : "LightTouchDevice",
+    "name" : "firmwarekit",
+    "version" : "0.2.0"
+  }
+}

@@ -4,25 +4,29 @@ import UIKit
 struct EmulatorView: View {
     let vm: VMInstance
     let jitStatus: JITStatus
-    var networkEnabled: Bool = true
+    let networkEnabled: Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var isRunning = true
+    @StateObject private var controller: EmulatorController
     @State private var isLandscape = false
-    @State private var fps: Int = 0
     @State private var showOverlay = true
     @State private var showConsoleSheet = false
     @State private var showAppsSheet = false
     @State private var showAppsPanel = true
     @State private var localIPAs: [IPAMetadata] = []
-    @State private var consoleLogs: [String] = [
-        "[qemu-ios] Initializing \(Date().formatted(date: .omitted, time: .standard))",
-        "[slirp] User-mode networking ready"
-    ]
     @State private var statusToast: String?
     @State private var touchLocation: CGPoint?
+
+    init(vm: VMInstance, jitStatus: JITStatus, networkEnabled: Bool = true, ipswPath: String? = nil) {
+        self.vm = vm
+        self.jitStatus = jitStatus
+        self.networkEnabled = networkEnabled
+        _controller = StateObject(
+            wrappedValue: EmulatorController(vm: vm, networkEnabled: networkEnabled, ipswPath: ipswPath)
+        )
+    }
 
     var body: some View {
         ZStack {
@@ -61,6 +65,10 @@ struct EmulatorView: View {
         }
         .onAppear {
             loadLocalIPAs()
+            controller.start()
+        }
+        .onDisappear {
+            controller.stop()
         }
         .task(id: statusToast) {
             guard statusToast != nil else { return }
@@ -85,7 +93,7 @@ struct EmulatorView: View {
             NavigationStack {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(consoleLogs.enumerated()), id: \.offset) { _, line in
+                        ForEach(Array(controller.consoleLogs.enumerated()), id: \.offset) { _, line in
                             Text(line)
                                 .font(.caption.monospaced())
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -112,24 +120,28 @@ struct EmulatorView: View {
                     .foregroundStyle(.white)
                 Text("\(vm.deviceType.rawValue) • iOS \(vm.iosVersion)")
                     .font(.caption)
-                    .foregroundStyle(.gray)
+                    .foregroundStyle(.white.opacity(0.72))
             }
 
             Spacer()
 
             if showOverlay {
                 HStack(spacing: 8) {
+                    Circle()
+                        .fill(controller.isRunning && !controller.paused ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                    Text(controller.paused ? "PAUSED" : (controller.isRunning ? "RUNNING" : "STOPPED"))
                     Image(systemName: networkEnabled ? "wifi" : "wifi.slash")
-                        .foregroundStyle(networkEnabled ? .green : .gray)
-                    Text("\(fps) FPS")
+                        .foregroundStyle(networkEnabled ? .green : .white.opacity(0.75))
+                    Text("\(controller.fps) FPS")
                     Text("•")
                     Text(jitStatus == .active ? "JIT" : "INT")
                         .foregroundStyle(jitStatus == .active ? .green : .orange)
                 }
                 .font(.caption.monospacedDigit().weight(.semibold))
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.white.opacity(0.12), in: Capsule())
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.16), in: Capsule())
                 .foregroundStyle(.white)
             }
 
@@ -142,18 +154,23 @@ struct EmulatorView: View {
                 }
             } label: {
                 Label("Apps", systemImage: "square.stack.3d.up.fill")
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
             }
-            .buttonStyle(.bordered)
-            .tint(.white)
+            .buttonStyle(.borderedProminent)
+            .tint(Color.white.opacity(0.18))
+            .foregroundStyle(.white)
             .controlSize(.small)
 
             Button {
                 showOverlay.toggle()
             } label: {
                 Image(systemName: showOverlay ? "eye.fill" : "eye.slash")
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.16), in: Circle())
             }
+            .buttonStyle(.plain)
         }
     }
 
@@ -251,19 +268,12 @@ struct EmulatorView: View {
 
     private func installIPA(path: String, name: String) {
         do {
-            try QemuBridge.shared().installIPA(path, toVM: vm.id.uuidString)
+            try QemuBridge.shared.installIPA(path, toVM: vm.id.uuidString)
             statusToast = "Installed \(name)"
-            appendLog("[ipa] Installed \(name) into VM \(vm.id.uuidString)")
+            controller.log("[ipa] Installed \(name) into VM \(vm.id.uuidString)")
         } catch {
             statusToast = "Install failed: \(error.localizedDescription)"
-            appendLog("[ipa] Error installing \(name): \(error.localizedDescription)")
-        }
-    }
-
-    private func appendLog(_ message: String) {
-        consoleLogs.append(message)
-        if consoleLogs.count > 500 {
-            consoleLogs.removeFirst(consoleLogs.count - 500)
+            controller.log("[ipa] Error installing \(name): \(error.localizedDescription)")
         }
     }
 
@@ -287,13 +297,42 @@ struct EmulatorView: View {
                 ZStack {
                     Color(white: 0.08)
 
-                    VStack(spacing: 8) {
-                        Image(systemName: isRunning ? "apple.logo" : "power")
-                            .font(.system(size: 40))
-                            .foregroundStyle(.white.opacity(0.75))
-                        Text(isRunning ? "qemu-ios framebuffer" : "VM Stopped")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.white.opacity(0.6))
+                    if let image = controller.framebufferImage {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.medium)
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                    } else {
+                        VStack(spacing: 10) {
+                            if controller.isRunning {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "power")
+                                    .font(.system(size: 40))
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            Text(controller.statusMessage)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.white.opacity(0.7))
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
+                        }
+                    }
+
+                    if controller.engineLinked == false && controller.isRunning {
+                        VStack {
+                            Spacer()
+                            Text("Preview framebuffer — QEMU engine not linked")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(.black.opacity(0.55), in: Capsule())
+                                .padding(.bottom, 8)
+                        }
                     }
 
                     if let point = touchLocation {
@@ -313,9 +352,13 @@ struct EmulatorView: View {
                             touchLocation = CGPoint(x: clampedX, y: clampedY)
                             let normX = clampedX / geo.size.width
                             let normY = clampedY / geo.size.height
-                            _ = (normX, normY)
+                            controller.touch(normalizedX: Double(normX), normalizedY: Double(normY), down: true)
                         }
-                        .onEnded { _ in
+                        .onEnded { value in
+                            guard geo.size.width > 0, geo.size.height > 0 else { return }
+                            let normX = max(0, min(geo.size.width, value.location.x)) / geo.size.width
+                            let normY = max(0, min(geo.size.height, value.location.y)) / geo.size.height
+                            controller.touch(normalizedX: Double(normX), normalizedY: Double(normY), down: false)
                             touchLocation = nil
                         }
                 )
@@ -332,7 +375,8 @@ struct EmulatorView: View {
 
             Button {
                 triggerHaptic(.medium)
-                appendLog("[hid] Home button pressed")
+                controller.pressHome()
+                controller.log("[hid] Home button pressed")
             } label: {
                 ZStack {
                     Circle()
@@ -373,22 +417,36 @@ struct EmulatorView: View {
             Button {
                 showConsoleSheet = true
             } label: {
-                Image(systemName: "terminal.fill")
+                Label("Console", systemImage: "terminal.fill")
+                    .labelStyle(.iconOnly)
             }
+            .help("Console")
 
             Button {
-                statusToast = "Screenshot saved"
-                appendLog("[display] Screenshot captured")
+                triggerHaptic(.light)
+                if controller.saveScreenshot() {
+                    statusToast = "Screenshot saved"
+                } else {
+                    statusToast = "Screenshot failed"
+                }
             } label: {
-                Image(systemName: "camera.fill")
+                Label("Screenshot", systemImage: "camera.fill")
+                    .labelStyle(.iconOnly)
             }
+            .help("Screenshot")
 
             Button {
-                statusToast = "Snapshot saved"
-                appendLog("[vm] Snapshot created")
+                triggerHaptic(.light)
+                if let name = controller.saveSnapshot() {
+                    statusToast = "Snapshot saved: \(name)"
+                } else {
+                    statusToast = "Snapshot failed"
+                }
             } label: {
-                Image(systemName: "square.and.arrow.down.on.square.fill")
+                Label("Snapshot", systemImage: "square.and.arrow.down.on.square.fill")
+                    .labelStyle(.iconOnly)
             }
+            .help("Save snapshot")
 
             Button {
                 triggerHaptic(.light)
@@ -396,32 +454,46 @@ struct EmulatorView: View {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                     isLandscape.toggle()
                 }
-                appendLog("[display] Orientation: \(isLandscape ? "Landscape" : "Portrait")")
+                controller.log("[display] Orientation: \(isLandscape ? "Landscape" : "Portrait")")
             } label: {
-                Image(systemName: isLandscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
+                Label("Rotate", systemImage: isLandscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
+                    .labelStyle(.iconOnly)
             }
-            .accessibilityLabel("Toggle Landscape")
+            .help("Toggle orientation")
 
             Spacer()
 
             Button {
                 triggerHaptic(.light)
-                isRunning.toggle()
+                controller.pressPower()
+                controller.log("[hid] Power button pressed")
             } label: {
-                Label(isRunning ? "Pause" : "Resume", systemImage: isRunning ? "pause.fill" : "play.fill")
+                Label("Power", systemImage: "power")
+                    .labelStyle(.iconOnly)
             }
+            .help("Power")
+
+            Button {
+                triggerHaptic(.light)
+                controller.togglePause()
+            } label: {
+                Label(controller.paused ? "Resume" : "Pause", systemImage: controller.paused ? "play.fill" : "pause.fill")
+            }
+            .disabled(!controller.isRunning)
 
             Button(role: .destructive) {
                 triggerHaptic(.heavy)
-                isRunning = false
+                controller.stop()
                 dismiss()
             } label: {
                 Label("Stop", systemImage: "xmark.circle.fill")
             }
         }
-        .buttonStyle(.bordered)
-        .tint(.white)
-        .controlSize(.small)
+        .buttonStyle(.borderedProminent)
+        .tint(Color.white.opacity(0.18))
+        .foregroundStyle(.white)
+        .controlSize(.regular)
+        .font(.body.weight(.semibold))
     }
 }
 

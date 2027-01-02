@@ -1,29 +1,48 @@
 #import "QemuBridge.h"
 #import <dlfcn.h>
-
-#ifndef QEMU_IOS_LINKED
-#define QEMU_IOS_LINKED 0
-#endif
+#import <math.h>
+#import <stdatomic.h>
+#import <stdint.h>
+#import <stdlib.h>
+#import <string.h>
+#import <unistd.h>
 
 // csops() declaration for checking CS_DEBUGGED (JIT active) on iOS
 #define CS_OPS_STATUS 0
 #define CS_DEBUGGED 0x10000000
 extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 
-#if QEMU_IOS_LINKED
-// Declarations for libqemu-ios.a C entry points
-extern int qemu_ios_main(int argc, char **argv);
-extern void qemu_ios_stop(void);
-extern void qemu_ios_reset(void);
-extern void qemu_ios_touch(float x, float y, int is_down);
-extern void qemu_ios_key(int keycode, int is_down);
-#endif
+#pragma mark - qemu-ios iOS ABI (contrib/ios-app/qemu-ios-ui.h)
 
-typedef NS_ENUM(NSInteger, QemuVMState) {
-    QemuVMStateStopped = 0,
-    QemuVMStateRunning,
-    QemuVMStatePaused
-};
+typedef int (*qemu_main_fn)(int argc, char **argv);
+typedef void (*qemu_frame_cb_fn)(void *opaque);
+typedef void (*qemu_attach_fn)(qemu_frame_cb_fn cb, void *opaque);
+typedef bool (*qemu_frame_fn)(const void **pixels, int *width, int *height, uint64_t *serial);
+typedef void (*qemu_touch_fn)(int slot, int phase, double nx, double ny);
+typedef void (*qemu_button_fn)(int button, bool down);
+typedef void (*qemu_set_bool_fn)(bool value);
+typedef bool (*qemu_get_bool_fn)(void);
+typedef void (*qemu_void_fn)(void);
+typedef const char *(*qemu_get_string_fn)(void);
+
+static void *sQemuHandle = NULL;
+static BOOL sQemuMainStarted = NO;
+static BOOL sMainStartedWithJIT = NO;
+
+static qemu_main_fn sMainFn = NULL;
+static qemu_attach_fn sAttachFn = NULL;
+static qemu_frame_fn sFrameFn = NULL;
+static qemu_touch_fn sTouchFn = NULL;
+static qemu_button_fn sButtonFn = NULL;
+static qemu_set_bool_fn sForegroundFn = NULL;
+static qemu_get_bool_fn sReadyFn = NULL;
+static qemu_get_bool_fn sStorageFailedFn = NULL;
+static qemu_get_bool_fn sShutdownConfirmedFn = NULL;
+static qemu_void_fn sPauseFn = NULL;
+static qemu_void_fn sResumeFn = NULL;
+static qemu_void_fn sQuitFn = NULL;
+static qemu_void_fn sResetFn = NULL;
+static qemu_get_string_fn sBuildIDFn = NULL;
 
 @interface QemuBridge ()
 @property (nonatomic, assign, readwrite) BOOL isRunning;
@@ -31,11 +50,29 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
 @property (nonatomic, assign, readwrite) NSInteger framebufferWidth;
 @property (nonatomic, assign, readwrite) NSInteger framebufferHeight;
 @property (nonatomic, assign) QemuVMState vmState;
-@property (nonatomic, assign) BOOL fallbackTimerSuspended;
 @property (nonatomic, strong) dispatch_queue_t stateQueue;
-@property (nonatomic, strong, nullable) dispatch_source_t fallbackTimer;
+@property (nonatomic, strong) dispatch_queue_t frameQueue;
+@property (nonatomic, strong, nullable) dispatch_source_t frameTimer;
 @property (nonatomic, strong, nullable) NSData *lastFramebufferData;
+@property (nonatomic, copy, nullable) NSArray<NSString *> *qemuArguments;
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *qemuEnvironment;
+@property (nonatomic, strong, nullable) NSThread *qemuThread;
+@property (atomic, assign) BOOL framePending;
+@property (nonatomic, assign) uint64_t lastSerial;
+@property (nonatomic, assign) BOOL touchDown;
+@property (nonatomic, assign) BOOL backgroundPaused;
+@property (nonatomic, assign) BOOL loggedReady;
+@property (nonatomic, assign) BOOL loggedStorageFailure;
+@property (nonatomic, assign) BOOL loggedGuestShutdown;
+@property (nonatomic, assign) BOOL observersInstalled;
+@property (atomic, assign) BOOL pendingQuit;
 @end
+
+static void ltQemuFrameNotify(void *opaque) {
+    if (!opaque) return;
+    QemuBridge *bridge = (__bridge QemuBridge *)opaque;
+    bridge.framePending = YES;
+}
 
 @implementation QemuBridge
 
@@ -52,17 +89,37 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
     self = [super init];
     if (self) {
         _stateQueue = dispatch_queue_create("com.lighttouch.ios.qemubridge.state", DISPATCH_QUEUE_SERIAL);
+        _frameQueue = dispatch_queue_create("com.lighttouch.ios.qemubridge.frames", DISPATCH_QUEUE_SERIAL);
         _vmState = QemuVMStateStopped;
+        _lastSerial = UINT64_MAX;
     }
     return self;
 }
 
+- (QemuVMState)state {
+    __block QemuVMState current;
+    dispatch_sync(self.stateQueue, ^{
+        current = self.vmState;
+    });
+    return current;
+}
+
+- (NSString *)engineDirectory {
+    NSString *frameworks = [[NSBundle mainBundle] privateFrameworksPath];
+    if (frameworks.length > 0) return frameworks;
+    return [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Frameworks"];
+}
+
+- (NSString *)pathForBackend:(NSString *)backend {
+    return [[self engineDirectory] stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"libqemu-arm-%@.dylib", backend]];
+}
+
 - (BOOL)isQemuLinked {
-#if QEMU_IOS_LINKED
-    return YES;
-#else
-    return NO;
-#endif
+    if (sQemuHandle != NULL) return YES;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    return [fm fileExistsAtPath:[self pathForBackend:@"interp"]] ||
+           [fm fileExistsAtPath:[self pathForBackend:@"jit"]];
 }
 
 - (BOOL)isJITEnabled {
@@ -71,6 +128,26 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
         return (flags & CS_DEBUGGED) != 0;
     }
     return NO;
+}
+
+- (BOOL)willUseJIT {
+    // The JIT TCG dylib requires a debugger-blessed JIT mapping on iOS 26+.
+    // CS_DEBUGGED alone is not enough to make qemu-ios's TCG JIT safe here,
+    // and a bad JIT startup exits the whole host process. Default to the TCI
+    // interpreter, which is slower but stable and works without JIT.
+    if (sQemuHandle != NULL) return sMainStartedWithJIT;
+    return NO;
+}
+
+- (BOOL)hasStartedEngine {
+    @synchronized(self) {
+        return sQemuMainStarted;
+    }
+}
+
+- (NSString *)engineBackendDescription {
+    if (sQemuHandle != NULL) return sMainStartedWithJIT ? @"jit" : @"interp";
+    return [self willUseJIT] ? @"jit" : @"interp";
 }
 
 - (void)emitLog:(NSString *)line {
@@ -89,158 +166,404 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
     });
 }
 
-- (BOOL)startVMWithIPSWPath:(NSString *)ipswPath
-                deviceModel:(NSString *)deviceModel
-                      width:(NSInteger)width
-                     height:(NSInteger)height
-                      error:(NSError * _Nullable * _Nullable)error {
-    return [self startVMWithIPSWPath:ipswPath
-                         deviceModel:deviceModel
-                               width:width
-                              height:height
-                      networkEnabled:YES
-                            bootArgs:nil
-                               error:error];
+- (void)setStatusMessage:(nullable NSString *)message {
+    [self emitStateChange:self.isRunning message:message];
 }
 
-- (BOOL)startVMWithIPSWPath:(NSString *)ipswPath
-                deviceModel:(NSString *)deviceModel
-                      width:(NSInteger)width
-                     height:(NSInteger)height
-             networkEnabled:(BOOL)networkEnabled
-                   bootArgs:(nullable NSString *)bootArgs
-                      error:(NSError * _Nullable * _Nullable)error {
-    if (ipswPath.length == 0 || deviceModel.length == 0) {
+#pragma mark - dlopen
+
+- (BOOL)loadEngineWithError:(NSError **)error {
+    if (sQemuHandle != NULL) return YES;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    // Prefer the TCI interpreter for stability. The JIT dylib can abort the
+    // whole process on iOS 26+ when JIT pages are not debugger-blessed.
+    BOOL preferJIT = [self willUseJIT];
+    NSArray<NSString *> *candidates = preferJIT ? @[@"jit", @"interp"] : @[@"interp"];
+    NSString *loadedPath = nil;
+    BOOL loadedJIT = NO;
+    for (NSString *backend in candidates) {
+        NSString *path = [self pathForBackend:backend];
+        if (![fm fileExistsAtPath:path]) continue;
+        void *handle = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        if (!handle) {
+            [self emitLog:[NSString stringWithFormat:@"[engine] dlopen %@ failed: %s", backend, dlerror()]];
+            continue;
+        }
+        sQemuHandle = handle;
+        loadedPath = path;
+        loadedJIT = [backend isEqualToString:@"jit"];
+        break;
+    }
+    if (!sQemuHandle) {
+        NSString *msg = @"No embedded qemu-ios dylib (libqemu-arm-interp.dylib / libqemu-arm-jit.dylib) found in Frameworks.";
         if (error) {
             *error = [NSError errorWithDomain:@"com.lighttouch.ios"
-                                         code:400
-                                     userInfo:@{NSLocalizedDescriptionKey: @"IPSW path and device model must not be empty"}];
+                                         code:501
+                                     userInfo:@{NSLocalizedDescriptionKey: msg}];
         }
         return NO;
     }
 
-    __block BOOL alreadyActive = NO;
-    __block NSInteger resolvedWidth = 0;
-    __block NSInteger resolvedHeight = 0;
+    sMainStartedWithJIT = loadedJIT;
+    sMainFn = (qemu_main_fn)dlsym(sQemuHandle, "qemu_ios_main");
+    sAttachFn = (qemu_attach_fn)dlsym(sQemuHandle, "qemu_ios_ui_attach");
+    sFrameFn = (qemu_frame_fn)dlsym(sQemuHandle, "qemu_ios_ui_frame");
+    sTouchFn = (qemu_touch_fn)dlsym(sQemuHandle, "qemu_ios_ui_touch");
+    sButtonFn = (qemu_button_fn)dlsym(sQemuHandle, "qemu_ios_ui_button");
+    sForegroundFn = (qemu_set_bool_fn)dlsym(sQemuHandle, "qemu_ios_set_foreground");
+    sReadyFn = (qemu_get_bool_fn)dlsym(sQemuHandle, "qemu_ios_ui_ready");
+    sStorageFailedFn = (qemu_get_bool_fn)dlsym(sQemuHandle, "qemu_ios_ui_storage_failed");
+    sShutdownConfirmedFn = (qemu_get_bool_fn)dlsym(sQemuHandle, "qemu_ios_ui_guest_shutdown_confirmed");
+    sPauseFn = (qemu_void_fn)dlsym(sQemuHandle, "qemu_ios_ui_pause");
+    sResumeFn = (qemu_void_fn)dlsym(sQemuHandle, "qemu_ios_ui_resume");
+    sQuitFn = (qemu_void_fn)dlsym(sQemuHandle, "qemu_ios_ui_quit");
+    sResetFn = (qemu_void_fn)dlsym(sQemuHandle, "qemu_ios_ui_reset");
+    sBuildIDFn = (qemu_get_string_fn)dlsym(sQemuHandle, "qemu_ios_build_id");
 
+    if (!sMainFn || !sAttachFn || !sFrameFn || !sTouchFn || !sButtonFn) {
+        NSString *msg = @"Loaded qemu-ios dylib is missing required entry points.";
+        if (error) {
+            *error = [NSError errorWithDomain:@"com.lighttouch.ios"
+                                         code:501
+                                     userInfo:@{NSLocalizedDescriptionKey: msg}];
+        }
+        dlclose(sQemuHandle);
+        sQemuHandle = NULL;
+        return NO;
+    }
+
+    const char *build = sBuildIDFn ? sBuildIDFn() : NULL;
+    [self emitLog:[NSString stringWithFormat:@"[engine] Loaded %@ (%@), build %@",
+                   [loadedPath lastPathComponent], loadedJIT ? @"JIT" : @"TCI interpreter",
+                   build ? [NSString stringWithUTF8String:build] : @"?"]];
+    return YES;
+}
+
+#pragma mark - start / stop
+
+- (BOOL)startVMWithArguments:(NSArray<NSString *> *)arguments
+                 environment:(NSDictionary<NSString *, NSString *> *)environment
+                       error:(NSError * _Nullable * _Nullable)error {
+    if (arguments.count == 0) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"com.lighttouch.ios"
+                                         code:400
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Missing QEMU arguments"}];
+        }
+        return NO;
+    }
+
+    @synchronized(self) {
+        if (sQemuMainStarted) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"com.lighttouch.ios"
+                                             code:409
+                                         userInfo:@{NSLocalizedDescriptionKey:
+                    @"qemu-ios can only start once per app launch. Relaunch LightTouch to boot another device."}];
+            }
+            return NO;
+        }
+    }
+
+    if (![self loadEngineWithError:error]) return NO;
+
+    __block BOOL alreadyActive = NO;
     dispatch_sync(self.stateQueue, ^{
         if (self.vmState != QemuVMStateStopped) {
             alreadyActive = YES;
             return;
         }
-        self.framebufferWidth = width > 0 ? width : 320;
-        self.framebufferHeight = height > 0 ? height : 480;
-        resolvedWidth = self.framebufferWidth;
-        resolvedHeight = self.framebufferHeight;
-        self.networkEnabled = networkEnabled;
         self.vmState = QemuVMStateRunning;
         self.isRunning = YES;
+        self.lastFramebufferData = nil;
+        self.lastSerial = UINT64_MAX;
+        self.touchDown = NO;
+        self.backgroundPaused = NO;
+        self.loggedReady = NO;
+        self.loggedStorageFailure = NO;
+        self.loggedGuestShutdown = NO;
     });
+    if (alreadyActive) return YES;
 
-    if (alreadyActive) {
-        return YES;
+    @synchronized(self) {
+        sQemuMainStarted = YES;
     }
+    self.qemuArguments = arguments;
+    self.qemuEnvironment = environment;
+    self.framePending = YES;
 
-    [self emitLog:[NSString stringWithFormat:@"[QemuBridge] Starting %@ (%ldx%ld), SLiRP=%@",
-                   deviceModel, (long)resolvedWidth, (long)resolvedHeight,
-                   networkEnabled ? @"ON" : @"OFF"]];
+    if (sForegroundFn) sForegroundFn(true);
+    if (sAttachFn) sAttachFn(ltQemuFrameNotify, (__bridge void *)self);
 
-#if QEMU_IOS_LINKED
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:
-            @"qemu-ios",
-            @"-M", deviceModel,
-            @"-ipsw", ipswPath,
-            nil];
-        if (networkEnabled) {
-            [args addObjectsFromArray:@[@"-netdev", @"user,id=net0", @"-device", @"usb-net,netdev=net0"]];
-        } else {
-            [args addObjectsFromArray:@[@"-nic", @"none"]];
-        }
-        if (bootArgs.length > 0) {
-            [args addObjectsFromArray:@[@"-append", bootArgs]];
-        }
+    [self installLifecycleObservers];
+    [self startFrameTimer];
 
-        int argc = (int)args.count;
-        char **argv = (char **)calloc((size_t)(argc + 1), sizeof(char *));
-        if (argv) {
-            BOOL allocFailed = NO;
-            for (int i = 0; i < argc; i++) {
-                const char *utf8 = [args[i] UTF8String];
-                argv[i] = utf8 ? strdup(utf8) : NULL;
-                if (!argv[i]) {
-                    allocFailed = YES;
-                    break;
-                }
-            }
-            if (!allocFailed) {
-                qemu_ios_main(argc, argv);
-            }
-            for (int i = 0; i < argc; i++) {
-                free(argv[i]);
-            }
-            free(argv);
-        }
+    [self emitLog:[NSString stringWithFormat:@"[engine] Starting qemu-ios (%@): %@",
+                   [self engineBackendDescription],
+                   [arguments componentsJoinedByString:@" "]]];
 
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        dispatch_sync(strongSelf.stateQueue, ^{
-            strongSelf.vmState = QemuVMStateStopped;
-            strongSelf.isRunning = NO;
-        });
-        [strongSelf emitStateChange:NO message:@"VM exited"];
-    });
-    [self emitStateChange:YES message:@"Running (qemu-ios)"];
-#else
-    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 15, NSEC_PER_MSEC * 10);
-    __block uint8_t tick = 0;
-    __weak typeof(self) weakSelf = self;
-    dispatch_source_set_event_handler(timer, ^{
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
+    NSThread *thread = [[NSThread alloc] initWithTarget:self
+                                               selector:@selector(runQemuThread:)
+                                                 object:nil];
+    thread.name = @"qemu";
+    thread.stackSize = 8 << 20;
+    thread.qualityOfService = NSQualityOfServiceUserInteractive;
+    self.qemuThread = thread;
+    [thread start];
 
-        __block BOOL shouldRender = NO;
-        dispatch_sync(strongSelf.stateQueue, ^{
-            shouldRender = (strongSelf.vmState == QemuVMStateRunning);
-        });
-        if (!shouldRender) return;
-
-        NSMutableData *rgba = [NSMutableData dataWithLength:(NSUInteger)(resolvedWidth * resolvedHeight * 4)];
-        uint8_t *bytes = (uint8_t *)rgba.mutableBytes;
-        for (NSInteger y = 0; y < resolvedHeight; y++) {
-            for (NSInteger x = 0; x < resolvedWidth; x++) {
-                NSInteger idx = (y * resolvedWidth + x) * 4;
-                bytes[idx + 0] = 18;
-                bytes[idx + 1] = 20;
-                bytes[idx + 2] = (uint8_t)(28 + ((x + y + tick) % 24));
-                bytes[idx + 3] = 255;
-            }
-        }
-        tick += 2;
-        dispatch_sync(strongSelf.stateQueue, ^{
-            strongSelf.lastFramebufferData = rgba;
-        });
-
-        QemuFramebufferCallback fbCb = strongSelf.onFramebufferUpdate;
-        if (fbCb) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                fbCb(rgba, resolvedWidth, resolvedHeight);
-            });
-        }
-    });
-
-    dispatch_sync(self.stateQueue, ^{
-        self.fallbackTimer = timer;
-        self.fallbackTimerSuspended = NO;
-    });
-    dispatch_resume(timer);
-    [self emitStateChange:YES message:@"Stub mode (libqemu-ios.a not linked)"];
-#endif
+    [self emitStateChange:YES message:@"Starting qemu-ios (engine linked)"];
     return YES;
 }
+
+- (void)runQemuThread:(id)unused {
+    @autoreleasepool {
+        NSDictionary<NSString *, NSString *> *env = self.qemuEnvironment;
+        for (NSString *key in env) {
+            setenv(key.UTF8String, env[key].UTF8String, 1);
+        }
+        NSArray<NSString *> *arguments = self.qemuArguments;
+        int argc = (int)arguments.count;
+        char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
+        if (argv) {
+            for (int i = 0; i < argc; i++) {
+                argv[i] = strdup(arguments[i].UTF8String ?: "");
+            }
+            sMainFn(argc, argv);
+            for (int i = 0; i < argc; i++) free(argv[i]);
+            free(argv);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleQemuExit];
+        });
+    }
+}
+
+- (void)handleQemuExit {
+    [self stopFrameTimer];
+    dispatch_sync(self.stateQueue, ^{
+        self.vmState = QemuVMStateStopped;
+        self.isRunning = NO;
+    });
+    [self emitLog:@"[engine] qemu_ios_main returned; VM exited"];
+    [self emitStateChange:NO message:@"VM exited"];
+}
+
+- (void)startFrameTimer {
+    [self stopFrameTimer];
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.frameQueue);
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 60, NSEC_PER_MSEC * 4);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf pumpFrame];
+    });
+    dispatch_sync(self.stateQueue, ^{
+        self.frameTimer = timer;
+    });
+    dispatch_resume(timer);
+}
+
+- (void)stopFrameTimer {
+    __block dispatch_source_t timer = nil;
+    dispatch_sync(self.stateQueue, ^{
+        timer = self.frameTimer;
+        self.frameTimer = nil;
+    });
+    if (timer) dispatch_source_cancel(timer);
+}
+
+- (void)pumpFrame {
+    if (!sFrameFn || !sReadyFn) return;
+    if (!sReadyFn()) return;
+
+    if (self.pendingQuit) {
+        self.pendingQuit = NO;
+        [self emitLog:@"[engine] VM became ready; honoring pending quit request"];
+        if (sQuitFn) sQuitFn();
+        return;
+    }
+
+    if (!self.loggedReady) {
+        self.loggedReady = YES;
+        [self emitLog:@"[engine] VM is running (qemu_ios_ui_ready)"];
+    }
+    if (sStorageFailedFn && sStorageFailedFn() && !self.loggedStorageFailure) {
+        self.loggedStorageFailure = YES;
+        [self emitLog:@"[error] Host NAND storage failure reported by qemu-ios"];
+        [self setStatusMessage:@"Storage failure — relaunch after freeing space"];
+    }
+    if (sShutdownConfirmedFn && sShutdownConfirmedFn() && !self.loggedGuestShutdown) {
+        self.loggedGuestShutdown = YES;
+        [self emitLog:@"[engine] Guest confirmed power-off"];
+    }
+
+    const void *pixels = NULL;
+    int w = 0, h = 0;
+    uint64_t serial = self.lastSerial;
+    if (!sFrameFn(&pixels, &w, &h, &serial)) return;
+    if (!pixels || w <= 0 || h <= 0 || serial == self.lastSerial) return;
+    self.lastSerial = serial;
+    self.framePending = NO;
+
+    NSUInteger byteCount = (NSUInteger)w * (NSUInteger)h * 4;
+    NSData *data = [NSData dataWithBytes:pixels length:byteCount];
+    dispatch_sync(self.stateQueue, ^{
+        self.lastFramebufferData = data;
+        self.framebufferWidth = w;
+        self.framebufferHeight = h;
+    });
+    QemuFramebufferCallback cb = self.onFramebufferUpdate;
+    if (cb) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            cb(data, w, h);
+        });
+    }
+}
+
+#pragma mark - lifecycle
+
+- (void)installLifecycleObservers {
+    if (self.observersInstalled) return;
+    self.observersInstalled = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appWillResignActive:)
+                                                 name:UIApplicationWillResignActiveNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appDidBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
+}
+
+- (void)appWillResignActive:(NSNotification *)note {
+    __block BOOL running = NO;
+    dispatch_sync(self.stateQueue, ^{
+        running = (self.vmState == QemuVMStateRunning);
+        if (running) {
+            self.vmState = QemuVMStatePaused;
+            self.backgroundPaused = YES;
+        }
+    });
+    if (!running) return;
+    [self emitLog:@"[engine] App resigned active; pausing VM and disabling GL"];
+    if (sForegroundFn) sForegroundFn(false);
+    if (sPauseFn && sReadyFn && sReadyFn()) sPauseFn();
+    [self emitStateChange:YES message:@"Paused (background)"];
+}
+
+- (void)appDidBecomeActive:(NSNotification *)note {
+    __block BOOL shouldResume = NO;
+    dispatch_sync(self.stateQueue, ^{
+        shouldResume = self.backgroundPaused && self.vmState == QemuVMStatePaused;
+        if (shouldResume) {
+            self.backgroundPaused = NO;
+            self.vmState = QemuVMStateRunning;
+        }
+    });
+    if (!shouldResume) return;
+    [self emitLog:@"[engine] App became active; resuming VM"];
+    if (sForegroundFn) sForegroundFn(true);
+    if (sResumeFn && sReadyFn && sReadyFn()) sResumeFn();
+    [self emitStateChange:YES message:@"Resumed"];
+}
+
+- (void)pauseVM {
+    __block BOOL didPause = NO;
+    dispatch_sync(self.stateQueue, ^{
+        if (self.vmState != QemuVMStateRunning) return;
+        self.vmState = QemuVMStatePaused;
+        self.backgroundPaused = NO;
+        didPause = YES;
+    });
+    if (!didPause) return;
+    if (sPauseFn && sReadyFn && sReadyFn()) sPauseFn();
+    [self emitLog:@"[engine] VM paused"];
+    [self emitStateChange:YES message:@"Paused"];
+}
+
+- (void)resumeVM {
+    __block BOOL didResume = NO;
+    dispatch_sync(self.stateQueue, ^{
+        if (self.vmState != QemuVMStatePaused) return;
+        self.vmState = QemuVMStateRunning;
+        self.backgroundPaused = NO;
+        didResume = YES;
+    });
+    if (!didResume) return;
+    if (sForegroundFn) sForegroundFn(true);
+    if (sResumeFn && sReadyFn && sReadyFn()) sResumeFn();
+    [self emitLog:@"[engine] VM resumed"];
+    [self emitStateChange:YES message:@"Resumed"];
+}
+
+- (void)stopVM {
+    __block BOOL didStop = NO;
+    dispatch_sync(self.stateQueue, ^{
+        if (self.vmState == QemuVMStateStopped) return;
+        self.vmState = QemuVMStateStopped;
+        self.isRunning = NO;
+        self.backgroundPaused = NO;
+        didStop = YES;
+    });
+    if (!didStop) return;
+    if (sQuitFn && sReadyFn && sReadyFn()) {
+        sQuitFn();
+        [self emitLog:@"[engine] VM stop requested"];
+    } else {
+        // QEMU has not finished initializing yet; ask the frame pump to quit as soon as it is ready.
+        self.pendingQuit = YES;
+        [self startFrameTimer];
+        [self emitLog:@"[engine] VM stop queued until qemu-ios finishes starting"];
+    }
+    [self emitStateChange:NO message:@"Stopped"];
+}
+
+- (void)resetVM {
+    __block BOOL canReset = NO;
+    dispatch_sync(self.stateQueue, ^{
+        canReset = (self.vmState != QemuVMStateStopped);
+    });
+    if (!canReset) return;
+    [self emitLog:@"[engine] VM reset requested"];
+    if (sResetFn && sReadyFn && sReadyFn()) sResetFn();
+}
+
+#pragma mark - input
+
+- (void)sendTouchAtX:(CGFloat)x y:(CGFloat)y isDown:(BOOL)isDown {
+    __block BOOL active = NO;
+    dispatch_sync(self.stateQueue, ^{
+        active = (self.vmState == QemuVMStateRunning || self.vmState == QemuVMStatePaused);
+    });
+    if (!active || !sTouchFn) return;
+    double nx = fmin(fmax((double)x, 0.0), 1.0);
+    double ny = fmin(fmax((double)y, 0.0), 1.0);
+    if (isDown) {
+        int phase = self.touchDown ? 1 : 0; // update : begin
+        self.touchDown = YES;
+        sTouchFn(0, phase, nx, ny);
+    } else {
+        if (!self.touchDown) return;
+        self.touchDown = NO;
+        sTouchFn(0, 2, nx, ny); // end
+    }
+}
+
+- (void)pressHomeButton:(BOOL)isDown {
+    if (!sButtonFn || !sQemuMainStarted) return;
+    sButtonFn(0, isDown ? true : false);
+}
+
+- (void)pressPowerButton:(BOOL)isDown {
+    if (!sButtonFn || !sQemuMainStarted) return;
+    sButtonFn(1, isDown ? true : false);
+}
+
+- (void)pressVolumeUp:(BOOL)isUp isDown:(BOOL)isDown {
+    if (!sButtonFn || !sQemuMainStarted) return;
+    sButtonFn(isUp ? 2 : 3, isDown ? true : false);
+}
+
+#pragma mark - utilities
 
 - (BOOL)installIPA:(NSString *)ipaPath
               toVM:(NSString *)vmID
@@ -309,13 +632,14 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     UIImage *image = nil;
     if (colorSpace && provider) {
+        // qemu-ios publishes tightly packed BGRA bytes.
         CGImageRef cgImage = CGImageCreate((size_t)w,
                                            (size_t)h,
                                            8,
                                            32,
                                            (size_t)(w * 4),
                                            colorSpace,
-                                           kCGBitmapByteOrderDefault | kCGImageAlphaPremultipliedLast,
+                                           kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
                                            provider,
                                            NULL,
                                            false,
@@ -330,128 +654,11 @@ typedef NS_ENUM(NSInteger, QemuVMState) {
     return image;
 }
 
-- (void)pauseVM {
-    __block BOOL didPause = NO;
-    dispatch_sync(self.stateQueue, ^{
-        if (self.vmState != QemuVMStateRunning) return;
-        self.vmState = QemuVMStatePaused;
-        if (self.fallbackTimer && !self.fallbackTimerSuspended) {
-            dispatch_suspend(self.fallbackTimer);
-            self.fallbackTimerSuspended = YES;
-        }
-        didPause = YES;
-    });
-
-    if (!didPause) return;
-    [self emitLog:@"[QemuBridge] VM paused"];
-    [self emitStateChange:YES message:@"Paused"];
-}
-
-- (void)resumeVM {
-    __block BOOL didResume = NO;
-    dispatch_sync(self.stateQueue, ^{
-        if (self.vmState != QemuVMStatePaused) return;
-        self.vmState = QemuVMStateRunning;
-        if (self.fallbackTimer && self.fallbackTimerSuspended) {
-            dispatch_resume(self.fallbackTimer);
-            self.fallbackTimerSuspended = NO;
-        }
-        didResume = YES;
-    });
-
-    if (!didResume) return;
-    [self emitLog:@"[QemuBridge] VM resumed"];
-    [self emitStateChange:YES message:@"Resumed"];
-}
-
-- (void)stopVM {
-    __block BOOL didStop = NO;
-    dispatch_sync(self.stateQueue, ^{
-        if (self.vmState == QemuVMStateStopped) return;
-        self.vmState = QemuVMStateStopped;
-        self.isRunning = NO;
-        if (self.fallbackTimer) {
-            if (self.fallbackTimerSuspended) {
-                dispatch_resume(self.fallbackTimer);
-                self.fallbackTimerSuspended = NO;
-            }
-            dispatch_source_cancel(self.fallbackTimer);
-            self.fallbackTimer = nil;
-        }
-        self.lastFramebufferData = nil;
-        didStop = YES;
-    });
-
-    if (!didStop) return;
-#if QEMU_IOS_LINKED
-    qemu_ios_stop();
-#endif
-    [self emitLog:@"[QemuBridge] VM stopped"];
-    [self emitStateChange:NO message:@"Stopped"];
-}
-
-- (void)resetVM {
-    __block BOOL canReset = NO;
-    dispatch_sync(self.stateQueue, ^{
-        canReset = (self.vmState != QemuVMStateStopped);
-    });
-    if (!canReset) return;
-    [self emitLog:@"[QemuBridge] VM reset"];
-#if QEMU_IOS_LINKED
-    qemu_ios_reset();
-#endif
-}
-
-- (void)sendTouchAtX:(CGFloat)x y:(CGFloat)y isDown:(BOOL)isDown {
-    __block BOOL active = NO;
-    dispatch_sync(self.stateQueue, ^{
-        active = (self.vmState == QemuVMStateRunning);
-    });
-    if (!active) return;
-#if QEMU_IOS_LINKED
-    qemu_ios_touch((float)x, (float)y, isDown ? 1 : 0);
-#else
-    (void)x; (void)y; (void)isDown;
-#endif
-}
-
-- (void)pressHomeButton:(BOOL)isDown {
-    __block BOOL active = NO;
-    dispatch_sync(self.stateQueue, ^{
-        active = (self.vmState == QemuVMStateRunning);
-    });
-    if (!active) return;
-#if QEMU_IOS_LINKED
-    qemu_ios_key(0x01, isDown ? 1 : 0);
-#else
-    (void)isDown;
-#endif
-}
-
-- (void)pressPowerButton:(BOOL)isDown {
-    __block BOOL active = NO;
-    dispatch_sync(self.stateQueue, ^{
-        active = (self.vmState == QemuVMStateRunning);
-    });
-    if (!active) return;
-#if QEMU_IOS_LINKED
-    qemu_ios_key(0x02, isDown ? 1 : 0);
-#else
-    (void)isDown;
-#endif
-}
-
-- (void)pressVolumeUp:(BOOL)isUp isDown:(BOOL)isDown {
-    __block BOOL active = NO;
-    dispatch_sync(self.stateQueue, ^{
-        active = (self.vmState == QemuVMStateRunning);
-    });
-    if (!active) return;
-#if QEMU_IOS_LINKED
-    qemu_ios_key(isUp ? 0x03 : 0x04, isDown ? 1 : 0);
-#else
-    (void)isUp; (void)isDown;
-#endif
+- (void)dealloc {
+    if (_observersInstalled) {
+        [[NSNotificationCenter defaultCenter] removeObserver:self];
+    }
+    [self stopFrameTimer];
 }
 
 @end

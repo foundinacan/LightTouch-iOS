@@ -9,10 +9,21 @@ targets:
   LightTouchiOS:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "17.0"
     sources:
       - path: LightTouchiOS
       - path: Bridge
+      # Folder references named "Resources" at the app bundle root are treated
+      # by CFBundle as old-style bundle layout and hide Info.plist from
+      # NSBundle.executablePath (breaking LiveContainer launches). Copy the
+      # contents of Resources/ into the bundle root instead.
+      - path: Resources/Devices
+        type: folder
+        buildPhase: resources
+      - path: Resources/bootrom_240_4
+        buildPhase: resources
+      - path: Resources/bootrom_s5l8900
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lighttouch.ios
@@ -25,6 +36,22 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
         ENABLE_BITCODE: NO
+        OTHER_LDFLAGS: ["-lz"]
+    postBuildScripts:
+      - name: Embed qemu-ios dylibs
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          DEST="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
+          SRC="${SRCROOT}/Frameworks"
+          if [ -d "$SRC" ]; then
+            mkdir -p "$DEST"
+            cp -f "$SRC"/libqemu-arm-*.dylib "$DEST/" 2>/dev/null || true
+            for f in "$DEST"/libqemu-arm-*.dylib; do
+              [ -f "$f" ] || continue
+              codesign --force --sign - --timestamp=none "$f"
+            done
+          fi
   LightTouchiOSTests:
     type: bundle.unit-test
     platform: iOS

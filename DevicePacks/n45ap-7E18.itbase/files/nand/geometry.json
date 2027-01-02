@@ -1,0 +1,10 @@
+{
+  "blank" : "ff",
+  "blocks_per_ce" : 4096,
+  "board" : "s5l8900",
+  "chip_selects" : 8,
+  "page_bytes" : 2048,
+  "pages_per_block" : 128,
+  "spare_bytes" : 64,
+  "storage_format" : "nand-xor-blank-v2"
+}

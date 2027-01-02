@@ -4,11 +4,18 @@ LightTouch-iOS is a SwiftUI iOS application (iOS 16.0+, `arm64`) that provides a
 
 ## Features
 
-- **Emulator Frontend (`EmulatorView` & `QemuBridge`)**: Interactive touch-capable emulator view backed by `Bridge/QemuBridge.h` and `Bridge/QemuBridge.m`.
-- **IPSW Firmware Import**: Import `.ipsw` firmware images into the app to boot and manage emulated iOS environments.
+- **Real qemu-ios Engine (`Bridge/QemuBridge.m`)**: `dlopen`s the embedded arm64 `Frameworks/libqemu-arm-interp.dylib` (TCI interpreter) or `libqemu-arm-jit.dylib` (TCG JIT, when JIT is available) and drives qemu-ios through its `qemu_ios_*` C ABI: 60 Hz raw framebuffer pump, multi-touch, home/power/volume buttons, pause/resume, reset, and foreground/background lifecycle handling.
+- **Prepared Device Packs (`PreparedDevice.swift`)**: qemu-ios boots a prepared device (NOR + NAND + iBoot + bootrom), not a raw IPSW. The app bundles `Resources/Devices/m68ap-1A543a.itbase` (iPhone 2G, iOS 1.0) and `Resources/Devices/n72ap-7E18.itbase` (iPod touch 2G, iOS 3.1.3), unpacks them into `Documents/Devices` on first launch, and clones writable NOR/NAND state per boot.
+- **Firmware Auto-Download (`FirmwareManager.swift`)**: All 27 device/iOS catalog entries have download URLs; the default iPhone 2G / iOS 1.0 firmware auto-downloads on first launch.
 - **IPA Library & Parser (`AppLibraryView` & `IPAParser`)**: Import `.ipa` packages, inspect bundle metadata, and organize installed apps.
 - **App Catalog (`AppCatalogView`)**: Browse and manage available apps within the emulator environment.
-- **JIT-Ready Entitlements**: Configured with `get-task-allow`, `com.apple.security.cs.allow-jit`, and `dynamic-codesigning` in `entitlements.plist`.
+- **JIT-Ready Entitlements**: Configured with `get-task-allow`, `com.apple.security.cs.allow-jit`, and `dynamic-codesigning` in `entitlements.plist`. Without JIT, the app falls back to the interpreter backend.
+
+> **Device coverage:** Only the two bundled packs above boot today (iPhone 2G iOS 1.0 and iPod touch 2G iOS 3.1.3). Other device/iOS catalog entries download firmware, but qemu-ios will report that no prepared device pack is bundled until a matching `.itbase` is added under `Resources/Devices`.
+
+## Bundled Engine Binaries
+
+`Frameworks/libqemu-arm-interp.dylib` and `Frameworks/libqemu-arm-jit.dylib` are built from qemu-ios commit `b22569450548417f6ce11ddf0fad6328df0cc95f` for `arm64-apple-ios16.0` using the upstream `scripts/ios/build-deps.sh`, `scripts/ios/build-qemu.sh`, and `scripts/ios/make-dylib.sh` scripts. `project.yml` has a post-build script that copies them into `LightTouchiOS.app/Frameworks/` and ad-hoc signs them.
 
 ## Project Structure
 
@@ -54,12 +61,18 @@ xcodebuild \
   build
 
 # 4. Package into LightTouch-iOS.ipa
-rm -rf build/Payload
-mkdir -p build/Payload
-ditto build/DerivedData/Build/Products/Release-iphoneos/LightTouchiOS.app build/Payload/LightTouchiOS.app
-codesign --force --sign - --entitlements entitlements.plist build/Payload/LightTouchiOS.app
-cd build && zip -r -y LightTouch-iOS.ipa Payload
+#    This rebuilds, ad-hoc signs with entitlements, and writes Unix modes
+#    (0755 for directories/Mach-O executables/dylibs, 0644 for other files)
+#    so LiveContainer's libarchive extraction preserves executable bits.
+./scripts/package-ipa.sh
 ```
+
+> **Important for LiveContainer:** do not place a top-level `Resources/` folder
+> reference in the app bundle. CFBundle treats a bundle containing `Resources/`
+> as an old-style layout and then `NSBundle.executablePath` can resolve to `nil`,
+> which crashes LiveContainer in `overwriteExecPath` before any UI appears.
+> `project.yml` copies `Resources/Devices` and the bootrom files to the bundle
+> root instead; `scripts/make_ipa.py` verifies the zip entry permissions.
 
 ## Sideloading with SideStore & Enabling JIT (StikJIT)
 

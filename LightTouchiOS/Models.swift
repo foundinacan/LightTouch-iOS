@@ -7,10 +7,13 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
     case iphone3g = "iPhone 3G"
     case iphone3gs = "iPhone 3GS"
     case iphone4 = "iPhone 4"
+    case iphone5 = "iPhone 5"
     case ipod1g = "iPod touch 1G"
     case ipod2g = "iPod touch 2G"
     case ipod3g = "iPod touch 3G"
     case ipod4g = "iPod touch 4G"
+    case ipod5g = "iPod touch 5G"
+    case ipad1 = "iPad 1"
 
     var id: String { rawValue }
 
@@ -18,6 +21,10 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         switch self {
         case .iphone4, .ipod4g:
             return CGSize(width: 640, height: 960)
+        case .iphone5, .ipod5g:
+            return CGSize(width: 640, height: 1136)
+        case .ipad1:
+            return CGSize(width: 1024, height: 768)
         default:
             return CGSize(width: 320, height: 480)
         }
@@ -39,8 +46,10 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
             return "S5L8720 (ARM11)"
         case .iphone3gs, .ipod3g:
             return "S5L8920 / S5L8922 (Cortex-A8)"
-        case .iphone4, .ipod4g:
+        case .iphone4, .ipod4g, .ipad1:
             return "Apple A4 (S5L8930)"
+        case .iphone5, .ipod5g:
+            return "Apple A6 (S5L8950)"
         }
     }
 
@@ -48,9 +57,9 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
         switch self {
         case .iphone2g, .iphone3g, .ipod1g, .ipod2g:
             return 128
-        case .iphone3gs, .ipod3g, .ipod4g:
+        case .iphone3gs, .ipod3g, .ipod4g, .ipad1:
             return 256
-        case .iphone4:
+        case .iphone4, .iphone5, .ipod5g:
             return 512
         }
     }
@@ -64,8 +73,10 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
 
     var supportedIOSVersions: [String] {
         switch self {
-        case .iphone2g, .ipod1g:
+        case .iphone2g:
             return ["1.0", "1.1.4", "2.2.1", "3.1.3"]
+        case .ipod1g:
+            return ["1.1.4", "2.2.1", "3.1.3"]
         case .iphone3g, .ipod2g:
             return ["2.2.1", "3.1.3", "4.2.1"]
         case .iphone3gs:
@@ -76,13 +87,21 @@ enum DeviceType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
             return ["4.3.5", "5.1.1", "6.1.3", "7.1.2"]
         case .ipod4g:
             return ["4.3.5", "5.1.1", "6.1.6"]
+        case .iphone5:
+            return ["6.1.4", "7.1.2", "8.4.1"]
+        case .ipod5g:
+            return ["6.1.3", "7.1.2", "8.4.1", "9.3.5"]
+        case .ipad1:
+            return ["3.2.2", "4.3.5", "5.1.1"]
         }
     }
 
     var systemIcon: String {
         switch self {
-        case .ipod1g, .ipod2g, .ipod3g, .ipod4g:
+        case .ipod1g, .ipod2g, .ipod3g, .ipod4g, .ipod5g:
             return "ipodtouch"
+        case .ipad1:
+            return "ipad"
         default:
             return "iphone.gen1"
         }
@@ -149,48 +168,9 @@ struct VMInstance: Identifiable, Codable, Hashable, Sendable {
         cpuCores = try container.decodeIfPresent(Int.self, forKey: .cpuCores) ?? deviceType.defaultCPUCores
     }
 
-    static let defaultPresets: [VMInstance] = [
-        VMInstance(
-            id: UUID(),
-            name: "iPhone 2G (iOS 1.0)",
-            deviceType: .iphone2g,
-            iosVersion: "1.0",
-            ipswID: nil,
-            lastRunAt: nil,
-            ramMB: DeviceType.iphone2g.defaultRAMMB,
-            cpuCores: DeviceType.iphone2g.defaultCPUCores
-        ),
-        VMInstance(
-            id: UUID(),
-            name: "Classic iPod touch 2G",
-            deviceType: .ipod2g,
-            iosVersion: "3.1.3",
-            ipswID: nil,
-            lastRunAt: nil,
-            ramMB: DeviceType.ipod2g.defaultRAMMB,
-            cpuCores: DeviceType.ipod2g.defaultCPUCores
-        ),
-        VMInstance(
-            id: UUID(),
-            name: "iPhone 3GS (iOS 4.3.5)",
-            deviceType: .iphone3gs,
-            iosVersion: "4.3.5",
-            ipswID: nil,
-            lastRunAt: nil,
-            ramMB: DeviceType.iphone3gs.defaultRAMMB,
-            cpuCores: DeviceType.iphone3gs.defaultCPUCores
-        ),
-        VMInstance(
-            id: UUID(),
-            name: "iPhone 4 (iOS 6.1.3)",
-            deviceType: .iphone4,
-            iosVersion: "6.1.3",
-            ipswID: nil,
-            lastRunAt: nil,
-            ramMB: DeviceType.iphone4.defaultRAMMB,
-            cpuCores: DeviceType.iphone4.defaultCPUCores
-        )
-    ]
+    /// No pre‑made VMs — the app starts with an empty list so the user can
+    /// import firmware or create a new VM from scratch.
+    static let defaultPresets: [VMInstance] = []
 }
 
 enum JITStatus: Equatable, Sendable {

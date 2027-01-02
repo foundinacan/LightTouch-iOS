@@ -4,17 +4,22 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @State private var jitStatus: JITStatus = JITChecker.check()
     @State private var vms: [VMInstance] = VMInstance.defaultPresets
-    @State private var ipsws: [IPSWItem] = []
+    @StateObject private var firmware = FirmwareManager()
     @State private var importedIPAs: [IPAMetadata] = []
     @State private var isImportingIPSW = false
-    @State private var isShowingCreateVM = false
+    @State private var isImportingPack = false
     @State private var importError: String?
+    @State private var isShowingCreateVM = false
     @State private var activeVM: VMInstance?
     @AppStorage("slirpNetworkingEnabled") private var slirpNetworkingEnabled = true
     @State private var installBanner: String?
+    @State private var bannerIsDownload = false
+    @State private var showRelaunchAlert = false
 
     private static let ipswType = UTType(filenameExtension: "ipsw") ?? .data
     private static let img3Type = UTType(filenameExtension: "img3") ?? .data
+
+    private var ipsws: [IPSWItem] { firmware.ipsws }
 
     var body: some View {
         TabView {
@@ -24,6 +29,7 @@ struct ContentView: View {
                 }
 
             AppLibraryView(ipas: $importedIPAs, vms: vms) { ipa, vm in
+                bannerIsDownload = false
                 installBanner = "Staged \(ipa.appName) for \(vm.name)"
             }
             .tabItem {
@@ -43,8 +49,35 @@ struct ContentView: View {
         .fullScreenCover(item: $activeVM) { vm in
             EmulatorView(vm: vm, jitStatus: jitStatus, networkEnabled: slirpNetworkingEnabled)
         }
+        .alert("Relaunch Required", isPresented: $showRelaunchAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("qemu-ios can only boot one VM per app launch. Close LightTouch from the app switcher and reopen it to boot another device.")
+        }
+        .alert("Import Error", isPresented: .constant(importError != nil)) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(importError ?? "Unknown error during launch")
+        }
         .onAppear {
             jitStatus = JITChecker.check()
+        }
+        .task {
+            do {
+                try await firmware.prepareForLaunch()
+                importError = nil
+            } catch {
+                importError = "Firmware prep failed: \(error.localizedDescription)"
+            }
+        }
+        .onChange(of: firmware.ipsws) { _, items in
+            for idx in vms.indices {
+                if let match = items.first(where: {
+                    $0.deviceType == vms[idx].deviceType && $0.iosVersion == vms[idx].iosVersion
+                }) {
+                    vms[idx].ipswID = match.id
+                }
+            }
         }
     }
 
@@ -56,8 +89,13 @@ struct ContentView: View {
                 if let installBanner {
                     Section {
                         HStack {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
+                            if bannerIsDownload {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                            }
                             Text(installBanner)
                                 .font(.caption)
                             Spacer()
@@ -87,13 +125,19 @@ struct ContentView: View {
                         } label: {
                             Label("Import IPSW / IMG3", systemImage: "square.and.arrow.down")
                         }
+
+                        Button {
+                            isImportingPack = true
+                        } label: {
+                            Label("Import Device Pack (.itbase)", systemImage: "shippingbox")
+                        }
                     } label: {
                         Label("Add", systemImage: "plus")
                     }
                 }
             }
             .sheet(isPresented: $isShowingCreateVM) {
-                CreateVMSheet(ipsws: ipsws) { newVM in
+                CreateVMSheet(ipsws: ipsws, firmware: firmware) { newVM in
                     vms.append(newVM)
                 }
             }
@@ -103,6 +147,13 @@ struct ContentView: View {
                 allowsMultipleSelection: false
             ) { result in
                 handleIPSWImport(result)
+            }
+            .fileImporter(
+                isPresented: $isImportingPack,
+                allowedContentTypes: [.folder, .package],
+                allowsMultipleSelection: false
+            ) { result in
+                handlePackImport(result)
             }
             .alert("Import Failed", isPresented: Binding(
                 get: { importError != nil },
@@ -173,31 +224,54 @@ struct ContentView: View {
     private var vmLibrarySection: some View {
         Section("Devices") {
             ForEach(vms) { vm in
+                let packReady = PreparedDevice.hasBundledDevice(for: vm)
+                let boardSupported = vm.deviceType.boardID.flatMap { kQemuBoards[$0] } != nil
                 HStack(spacing: 12) {
                     Image(systemName: vm.deviceType.systemIcon)
                         .font(.title2)
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(packReady ? .green : .secondary)
                         .frame(width: 32)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(vm.name)
                             .font(.headline)
                         Text("\(vm.deviceType.rawValue) • iOS \(vm.iosVersion) • \(Int(vm.deviceType.resolution.width))×\(Int(vm.deviceType.resolution.height))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        Text(packReady ? "Ready to boot" : (boardSupported ? "Needs prepared device pack (.itbase)" : "No qemu-ios machine for this device yet"))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(packReady ? .green : .orange)
                     }
 
                     Spacer()
 
-                    Button("Launch") {
+                    Button(packReady ? "Launch" : "Info") {
+                        if QemuBridge.shared.hasStartedEngine {
+                            showRelaunchAlert = true
+                            return
+                        }
+                        let target: VMInstance
                         if let idx = vms.firstIndex(where: { $0.id == vm.id }) {
                             vms[idx].lastRunAt = Date()
-                            activeVM = vms[idx]
+                            target = vms[idx]
                         } else {
-                            activeVM = vm
+                            target = vm
                         }
+                        if !PreparedDevice.hasBundledDevice(for: target) {
+                            if firmware.downloadedFirmware(for: target.deviceType, iosVersion: target.iosVersion) == nil {
+                                if firmware.downloadFirmware(for: target.deviceType, iosVersion: target.iosVersion) {
+                                    bannerIsDownload = true
+                                    installBanner = "Downloading IPSW for \(target.deviceType.rawValue) iOS \(target.iosVersion)... (IPSW alone is not bootable; a prepared .itbase pack is still required)"
+                                }
+                            }
+                            let bundled = PreparedDevice.bundledPacks().map { "\($0.board) iOS \($0.version)" }.joined(separator: ", ")
+                            importError = "No prepared device pack (.itbase) is available for \(target.deviceType.rawValue) iOS \(target.iosVersion). Bundled/imported packs: \(bundled.isEmpty ? "none" : bundled). qemu-ios needs a prepared NAND+NOR+iBoot .itbase (not just an IPSW). You can import a .itbase via the + menu."
+                            return
+                        }
+                        activeVM = target
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(packReady ? .accentColor : .gray)
                     .controlSize(.small)
                 }
                 .padding(.vertical, 4)
@@ -210,18 +284,67 @@ struct ContentView: View {
 
     private var ipswLibrarySection: some View {
         Section("IPSW & Firmware Library") {
-            if ipsws.isEmpty {
+            if firmware.isDownloading {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("No IPSW or IMG3 files imported")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button {
-                        isImportingIPSW = true
-                    } label: {
-                        Label("Import IPSW / IMG3", systemImage: "square.and.arrow.down")
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(firmware.statusMessage ?? "Downloading firmware...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let progress = firmware.downloadProgress {
+                        ProgressView(value: progress) {
+                            EmptyView()
+                        } currentValueLabel: {
+                            Text("\(Int(progress * 100))%")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 4)
+            } else if let error = firmware.downloadError {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Firmware download failed", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.orange)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        firmware.retryFailedDownload()
+                    } label: {
+                        Label("Retry Download", systemImage: "arrow.clockwise")
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            if ipsws.isEmpty {
+                if !firmware.isDownloading {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("No IPSW or IMG3 files imported")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button {
+                            isImportingIPSW = true
+                        } label: {
+                            Label("Import IPSW / IMG3", systemImage: "square.and.arrow.down")
+                        }
+                        if firmware.downloadError == nil {
+                            Button {
+                                firmware.downloadDefaultFirmware()
+                            } label: {
+                                Label(
+                                    "Download \(RemoteFirmware.defaultFirstLaunch.displayName) IPSW",
+                                    systemImage: "arrow.down.circle"
+                                )
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
             } else {
                 ForEach(ipsws) { item in
                     HStack {
@@ -236,7 +359,7 @@ struct ContentView: View {
                     }
                 }
                 .onDelete { offsets in
-                    ipsws.remove(atOffsets: offsets)
+                    firmware.removeIPSWs(at: offsets)
                 }
             }
         }
@@ -254,32 +377,37 @@ struct ContentView: View {
             }
 
             do {
-                guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
-                    importError = "Unable to access Documents directory."
-                    return
+                _ = try firmware.importFirmware(from: sourceURL)
+            } catch {
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    private func handlePackImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            importError = error.localizedDescription
+        case .success(let urls):
+            guard let sourceURL = urls.first else { return }
+            let didStart = sourceURL.startAccessingSecurityScopedResource()
+            defer {
+                if didStart { sourceURL.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let fm = FileManager.default
+                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    throw NSError(domain: "LightTouch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Documents unavailable"])
                 }
-                let firmwareDir = docs.appendingPathComponent("Firmware", isDirectory: true)
-                try FileManager.default.createDirectory(at: firmwareDir, withIntermediateDirectories: true)
-
-                let destURL = firmwareDir.appendingPathComponent(sourceURL.lastPathComponent)
-                if FileManager.default.fileExists(atPath: destURL.path) {
-                    try FileManager.default.removeItem(at: destURL)
+                let destDir = docs.appendingPathComponent("Devices", isDirectory: true)
+                try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+                let dest = destDir.appendingPathComponent(sourceURL.lastPathComponent, isDirectory: true)
+                if fm.fileExists(atPath: dest.path) {
+                    try fm.removeItem(at: dest)
                 }
-                try FileManager.default.copyItem(at: sourceURL, to: destURL)
-
-                let attrs = try FileManager.default.attributesOfItem(atPath: destURL.path)
-                let size = (attrs[.size] as? Int64) ?? 0
-
-                let newItem = IPSWItem(
-                    id: UUID(),
-                    fileName: sourceURL.lastPathComponent,
-                    relativePath: "Firmware/\(sourceURL.lastPathComponent)",
-                    deviceType: .ipod2g,
-                    iosVersion: "3.1.3",
-                    fileSizeBytes: size,
-                    importedAt: Date()
-                )
-                ipsws.append(newItem)
+                try fm.copyItem(at: sourceURL, to: dest)
+                bannerIsDownload = false
+                installBanner = "Imported device pack \(sourceURL.lastPathComponent)"
             } catch {
                 importError = error.localizedDescription
             }
@@ -291,12 +419,24 @@ private struct CreateVMSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let ipsws: [IPSWItem]
+    @ObservedObject var firmware: FirmwareManager
     let onCreate: (VMInstance) -> Void
 
     @State private var name: String = ""
     @State private var selectedDevice: DeviceType = .iphone4
     @State private var selectedIOSVersion: String = DeviceType.iphone4.supportedIOSVersions.first ?? "6.1.3"
     @State private var selectedIPSWID: UUID?
+
+    private var matchingRemote: RemoteFirmware? {
+        FirmwareCatalog.firmware(for: selectedDevice, iosVersion: selectedIOSVersion)
+    }
+
+    private var matchingIPSW: IPSWItem? {
+        if let remote = matchingRemote {
+            return ipsws.first { $0.fileName == remote.fileName }
+        }
+        return ipsws.first { $0.deviceType == selectedDevice && $0.iosVersion == selectedIOSVersion }
+    }
 
     var body: some View {
         NavigationStack {
@@ -314,12 +454,16 @@ private struct CreateVMSheet: View {
                         if !newDevice.supportedIOSVersions.contains(selectedIOSVersion) {
                             selectedIOSVersion = newDevice.supportedIOSVersions.first ?? "3.1.3"
                         }
+                        syncSelection()
                     }
 
                     Picker("iOS Version", selection: $selectedIOSVersion) {
                         ForEach(selectedDevice.supportedIOSVersions, id: \.self) { version in
                             Text("iOS \(version)").tag(version)
                         }
+                    }
+                    .onChange(of: selectedIOSVersion) { _, _ in
+                        syncSelection()
                     }
                 }
 
@@ -330,6 +474,40 @@ private struct CreateVMSheet: View {
                             Text("\(item.fileName) (iOS \(item.iosVersion))")
                                 .tag(UUID?.some(item.id))
                         }
+                    }
+
+                    if let remote = matchingRemote {
+                        if let installed = matchingIPSW {
+                            Label("\(remote.displayName) firmware ready (\(installed.formattedSize))", systemImage: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else if firmware.isDownloading && firmware.activeFirmware == remote {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text(firmware.statusMessage ?? "Downloading \(remote.fileName)...")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if let progress = firmware.downloadProgress {
+                                    ProgressView(value: progress)
+                                }
+                            }
+                        } else {
+                            Button {
+                                _ = firmware.downloadFirmware(for: selectedDevice, iosVersion: selectedIOSVersion)
+                            } label: {
+                                Label(
+                                    "Download \(remote.displayName) IPSW\(remote.formattedSize.map { " (\($0))" } ?? "")",
+                                    systemImage: "arrow.down.circle"
+                                )
+                            }
+                        }
+                    } else {
+                        Text("No downloadable IPSW for this device/version. Import one manually.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -343,6 +521,12 @@ private struct CreateVMSheet: View {
             }
             .navigationTitle("New Virtual Machine")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                syncSelection()
+            }
+            .onChange(of: firmware.ipsws) { _, _ in
+                syncSelection()
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -352,12 +536,16 @@ private struct CreateVMSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let resolvedIPSWID = selectedIPSWID ?? matchingIPSW?.id
+                        if matchingIPSW == nil && matchingRemote != nil {
+                            _ = firmware.downloadFirmware(for: selectedDevice, iosVersion: selectedIOSVersion)
+                        }
                         let vm = VMInstance(
                             id: UUID(),
                             name: trimmed.isEmpty ? "\(selectedDevice.rawValue) (iOS \(selectedIOSVersion))" : trimmed,
                             deviceType: selectedDevice,
                             iosVersion: selectedIOSVersion,
-                            ipswID: selectedIPSWID,
+                            ipswID: resolvedIPSWID,
                             lastRunAt: nil
                         )
                         onCreate(vm)
@@ -366,6 +554,10 @@ private struct CreateVMSheet: View {
                 }
             }
         }
+    }
+
+    private func syncSelection() {
+        selectedIPSWID = matchingIPSW?.id
     }
 }
 
